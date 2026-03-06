@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package event;
+
+option go_package = "github.com/pente-ai/event-engine/internal/models/pb";
+
+// UsageEvent represents a billable event in the system
+// This is the core event schema for the ingestion engine
+message UsageEvent {
+    // Unique identifier for idempotency (UUID v4)
+    string event_id = 1;
+    
+    // Organization/Tenant identifier for partitioning
+    string org_id = 2;
+    
+    // User who triggered the event
+    string user_id = 3;
+    
+    // Type of usage event (e.g., "api_call", "token_usage", "storage")
+    string event_type = 4;
+    
+    // Billable amount in smallest currency unit (e.g., cents, tokens)
+    double amount = 5;
+    
+    // Currency or unit type (e.g., "USD", "tokens", "api_calls")
+    string unit = 6;
+    
+    // Service that generated the event
+    string service = 7;
+    
+    // Event timestamp in Unix milliseconds
+    int64 timestamp_ms = 8;
+    
+    // Additional metadata as key-value pairs
+    map<string, string> metadata = 9;
+}
+
+// EventBatch for bulk operations
+message EventBatch {
+    repeated UsageEvent events = 1;
+}
+
+// IngestResponse returned by the API
+message IngestResponse {
+    bool accepted = 1;
+    string event_id = 2;
+    string message = 3;
+}
+
+// BalanceUpdate for real-time WebSocket notifications
+message BalanceUpdate {
+    string org_id = 1;
+    string user_id = 2;
+    double delta = 3;
+    double new_balance = 4;
+    int64 timestamp_ms = 5;
+}

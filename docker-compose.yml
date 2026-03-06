@@ -1,0 +1,152 @@
+# event-engine-core — standalone
+# Provides Postgres, Redis, and the 4 Go microservices:
+#   ingest-api, analytics-worker, billing-worker, websocket-server
+#
+# Prerequisites:
+#   docker network create event-engine-net
+#   Kafka must be running (ee-kafka on event-engine-net)
+#   ClickHouse must be running (ee-clickhouse on event-engine-net)
+#
+# Start:
+#   docker compose up -d
+#
+# Verify:
+#   curl http://localhost:8080/health
+
+services:
+  # ---------- infrastructure ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: ee-postgres
+    hostname: postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-event_engine}
+      POSTGRES_USER: ${POSTGRES_USER:-event_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-event_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deployments/migrations/postgres:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-event_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - event-engine-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ee-redis
+    hostname: redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - event-engine-net
+
+  # ---------- Go microservices ----------
+  ingest-api:
+    build:
+      context: .
+      dockerfile: deployments/Dockerfile.ingest-api
+    container_name: ee-ingest-api
+    hostname: ingest-api
+    ports:
+      - "${INGEST_PORT:-8080}:8080"
+    env_file: .env
+    environment:
+      - KAFKA_BROKERS=${KAFKA_BROKERS:-kafka:29092}
+      - KAFKA_TOPIC=${KAFKA_TOPIC:-usage-events}
+      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
+      - POSTGRES_DSN=${POSTGRES_DSN:-postgres://event_user:event_pass@postgres:5432/event_engine?sslmode=disable}
+      - CLICKHOUSE_ADDR=${CLICKHOUSE_ADDR:-clickhouse:9000}
+      - CLICKHOUSE_DATABASE=${CLICKHOUSE_DATABASE:-events}
+      - INGEST_PORT=8080
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - event-engine-net
+
+  analytics-worker:
+    build:
+      context: .
+      dockerfile: deployments/Dockerfile.analytics-worker
+    container_name: ee-analytics-worker
+    hostname: analytics-worker
+    env_file: .env
+    environment:
+      - KAFKA_BROKERS=${KAFKA_BROKERS:-kafka:29092}
+      - CLICKHOUSE_ADDR=${CLICKHOUSE_ADDR:-clickhouse:9000}
+      - CLICKHOUSE_DATABASE=${CLICKHOUSE_DATABASE:-events}
+      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - event-engine-net
+
+  billing-worker:
+    build:
+      context: .
+      dockerfile: deployments/Dockerfile.billing-worker
+    container_name: ee-billing-worker
+    hostname: billing-worker
+    env_file: .env
+    environment:
+      - KAFKA_BROKERS=${KAFKA_BROKERS:-kafka:29092}
+      - POSTGRES_DSN=${POSTGRES_DSN:-postgres://event_user:event_pass@postgres:5432/event_engine?sslmode=disable}
+      - CLICKHOUSE_ADDR=${CLICKHOUSE_ADDR:-clickhouse:9000}
+      - CLICKHOUSE_DATABASE=${CLICKHOUSE_DATABASE:-events}
+      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - event-engine-net
+
+  websocket-server:
+    build:
+      context: .
+      dockerfile: deployments/Dockerfile.websocket-server
+    container_name: ee-websocket
+    hostname: websocket-server
+    ports:
+      - "${WS_PORT:-8082}:8081"
+    env_file: .env
+    environment:
+      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - event-engine-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  event-engine-net:
+    external: true

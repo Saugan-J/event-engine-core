@@ -1,0 +1,101 @@
+version: '3.8'
+
+services:
+  # Ingest API
+  ingest-api:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.ingest-api
+    container_name: event-engine-ingest-api
+    ports:
+      - "8080:8080"
+    environment:
+      - KAFKA_BROKERS=kafka:29092
+      - POSTGRES_URL=postgres://event_user:event_pass@postgres:5432/event_engine?sslmode=disable
+      - CLICKHOUSE_URL=tcp://clickhouse:9000?database=event_engine
+      - REDIS_URL=redis:6379
+    depends_on:
+      - kafka
+      - postgres
+      - clickhouse
+      - redis
+    restart: unless-stopped
+
+  # Analytics Worker
+  analytics-worker:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.analytics-worker
+    container_name: event-engine-analytics-worker
+    environment:
+      - KAFKA_BROKERS=kafka:29092
+      - CLICKHOUSE_URL=tcp://clickhouse:9000?database=event_engine
+      - REDIS_URL=redis:6379
+    depends_on:
+      - kafka
+      - clickhouse
+      - redis
+    restart: unless-stopped
+
+  # Billing Worker
+  billing-worker:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.billing-worker
+    container_name: event-engine-billing-worker
+    environment:
+      - KAFKA_BROKERS=kafka:29092
+      - POSTGRES_URL=postgres://event_user:event_pass@postgres:5432/event_engine?sslmode=disable
+      - CLICKHOUSE_URL=tcp://clickhouse:9000?database=event_engine
+    depends_on:
+      - kafka
+      - postgres
+      - clickhouse
+    restart: unless-stopped
+
+  # WebSocket Server
+  websocket-server:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.websocket-server
+    container_name: event-engine-websocket
+    ports:
+      - "8081:8081"
+    environment:
+      - REDIS_URL=redis:6379
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # PostgreSQL (for metadata)
+  postgres:
+    image: postgres:16-alpine
+    container_name: event-engine-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: event_engine
+      POSTGRES_USER: event_user
+      POSTGRES_PASSWORD: event_pass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # Redis (for caching)
+  redis:
+    image: redis:7-alpine
+    container_name: event-engine-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  default:
+    name: event-engine-network
+    external: true

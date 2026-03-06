@@ -1,0 +1,35 @@
+# Build stage
+FROM golang:1.22-alpine AS builder
+
+WORKDIR /app
+
+# Copy go mod files
+COPY go.mod go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+# Copy source code
+COPY cmd/websocket-server/ ./cmd/websocket-server/
+COPY internal/ ./internal/
+COPY pkg/ ./pkg/
+COPY proto/ ./proto/
+
+# Build the application
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o websocket-server ./cmd/websocket-server
+
+# Final stage
+FROM alpine:latest
+
+RUN apk --no-cache add ca-certificates
+
+WORKDIR /root/
+
+# Copy the binary from builder
+COPY --from=builder /app/websocket-server .
+
+# Expose port
+EXPOSE 8081
+
+# Run the application
+CMD ["./websocket-server"]
